@@ -40,6 +40,24 @@ node zephyr-mcp-server.js
 
 Register it in the MCP host as a stdio server with `node` as the command and the absolute path to `zephyr-mcp-server.js` as its argument. The MCP host should restart the server after code or configuration changes.
 
+### GitHub Copilot in VS Code
+
+Add the server to your workspace's `.vscode/mcp.json` (create the file if needed):
+
+```json
+{
+  "servers": {
+    "zephyr": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["C:\\path\\to\\zephyr\\zephyr-mcp-server.js"]
+    }
+  }
+}
+```
+
+Replace the example argument with the absolute path to this repository's `zephyr-mcp-server.js`. In JSON, Windows path separators must be escaped as `\\`. The server loads credentials from the `.env` file beside the script, so they do not need to be added to `mcp.json`. After saving, start the server from the MCP servers view or reload the VS Code window; then select the tools when using GitHub Copilot in Agent mode.
+
 ## Available tools
 
 | Tool | Purpose | Required inputs |
@@ -49,6 +67,9 @@ Register it in the MCP host as a stdio server with `node` as the command and the
 | `query_jira_story_test_cases` | List `Test` issues linked to a Story. | `storyKey` |
 | `query_jira_story` | Read a Story's summary, description, status, priority, assignee, and linked issues. | `storyKey` |
 | `create_jira_zephyr_test_case` | Create a Jira `Test`, link it to a Story, and create its Zephyr Squad test steps. | `storyKey`, `summary`, `description`, `testSteps` |
+| `query_zephyr_test_steps` | List a Jira Test's Zephyr steps, including their IDs. | `issueKey` |
+| `update_zephyr_test_step` | Replace an existing Zephyr step's action, data, and expected result. | `issueKey`, `stepId`, `step`, `data`, `expectedResult` |
+| `delete_zephyr_test_step` | Delete a Zephyr step from a Jira Test. | `issueKey`, `stepId` |
 | `create_zephyr_cycle_with_story_tests` | Create a cycle in a version and add all Story-linked tests as unexecuted executions. | `projectKey`, `versionId`, `cycleName`, `storyKey` |
 | `update_jira_test_status` | Transition Jira `Test` issues to a status available in their workflow. | `issueKeys`, `targetStatus` |
 | `query_zephyr_executions` | List test execution statuses in a cycle. `versionId` can be supplied to narrow the lookup. | `projectKey`, `cycleName` |
@@ -83,6 +104,12 @@ At least one step is required. Example tool input:
 ```
 
 The creation operation spans Jira and Zephyr and is not transactional. If linking or step creation fails after the Jira issue is created, the result includes the issue key and per-step outcomes. Inspect that result before retrying to avoid duplicate issues or steps.
+
+## Updating an existing Zephyr step
+
+First call `query_zephyr_test_steps` with the Jira Test issue key to get its Zephyr step IDs and current values. Then call `update_zephyr_test_step` with the issue key, the selected `stepId`, and the complete replacement values for `step`, `data`, and `expectedResult`. Supply an empty string for `data` when the step has no test data. The tool verifies that the Jira issue is a `Test` before sending the Zephyr update.
+
+To delete a step, call `delete_zephyr_test_step` with the Jira Test issue key and step ID. This deletes only the Zephyr step, not the Jira issue.
 
 ## API behavior
 

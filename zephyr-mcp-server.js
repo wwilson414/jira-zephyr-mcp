@@ -480,6 +480,84 @@ async function createJiraZephyrTestCase(storyKey, summary, description, testStep
   };
 }
 
+async function getZephyrTestIssueDetails(issueKey) {
+  if (!/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(issueKey)) {
+    throw new Error(`Invalid Jira issue key: ${issueKey}`);
+  }
+  const env = getEnv();
+  const issueRes = await jiraRequest(
+    env,
+    `/rest/api/2/issue/${encodeURIComponent(issueKey)}?fields=issuetype,project`
+  );
+  const fields = issueRes.body?.fields;
+  if (fields?.issuetype?.name?.trim().toLowerCase() !== 'test') {
+    throw new Error(`Jira issue "${issueKey}" is not a Test`);
+  }
+  const projectId = fields.project?.id;
+  if (!projectId) {
+    throw new Error(`Jira Test "${issueKey}" response is missing its project ID`);
+  }
+  if (!issueRes.body?.id) {
+    throw new Error(`Jira Test "${issueKey}" response is missing its issue ID`);
+  }
+  return { env, issueId: issueRes.body.id, projectId };
+}
+
+async function queryZephyrTestSteps(issueKey) {
+  const { env, issueId, projectId } = await getZephyrTestIssueDetails(issueKey);
+  const response = await zephyrRequest(
+    env,
+    `/teststep/${encodeURIComponent(issueId)}?${buildQuery({ projectId })}`
+  );
+  return { issueKey, testSteps: response.body };
+}
+
+async function updateZephyrTestStep(issueKey, stepId, step, data, expectedResult) {
+  if (!/^[A-Za-z0-9_-]+$/.test(String(stepId))) {
+    throw new Error(`Invalid Zephyr test step ID: ${stepId}`);
+  }
+  if (typeof step !== 'string' || !step.trim()) {
+    throw new Error('step must be a non-empty string');
+  }
+  if (typeof data !== 'string') {
+    throw new Error('data must be a string');
+  }
+  if (typeof expectedResult !== 'string' || !expectedResult.trim()) {
+    throw new Error('expectedResult must be a non-empty string');
+  }
+
+  const { env, issueId, projectId } = await getZephyrTestIssueDetails(issueKey);
+
+  await zephyrRequest(
+    env,
+    `/teststep/${encodeURIComponent(issueId)}/${encodeURIComponent(stepId)}?${buildQuery({ projectId })}`,
+    'PUT',
+    {
+      id: String(stepId),
+      step: step.trim(),
+      data,
+      result: expectedResult.trim(),
+    }
+  );
+
+  return { issueKey, stepId: String(stepId), success: true };
+}
+
+async function deleteZephyrTestStep(issueKey, stepId) {
+  if (!/^[A-Za-z0-9_-]+$/.test(String(stepId))) {
+    throw new Error(`Invalid Zephyr test step ID: ${stepId}`);
+  }
+
+  const { env, issueId, projectId } = await getZephyrTestIssueDetails(issueKey);
+  await zephyrRequest(
+    env,
+    `/teststep/${encodeURIComponent(issueId)}/${encodeURIComponent(stepId)}?${buildQuery({ projectId })}`,
+    'DELETE'
+  );
+
+  return { issueKey, stepId: String(stepId), success: true };
+}
+
 async function createZephyrCycleWithStoryTests(projectKey, versionId, cycleName, storyKey) {
   if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(projectKey)) {
     throw new Error(`Invalid Jira project key: ${projectKey}`);
@@ -849,6 +927,44 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
+        name: 'query_zephyr_test_steps',
+        description: 'Query Zephyr Squad test steps for a Jira Test issue, including their step IDs.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            issueKey: { type: 'string', description: 'Jira Test issue key, e.g. "CTV-41940"' },
+          },
+          required: ['issueKey'],
+        },
+      },
+      {
+        name: 'update_zephyr_test_step',
+        description: 'Replace an existing Zephyr Squad test step. Supply all fields because the update replaces the step content.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            issueKey: { type: 'string', description: 'Jira Test issue key, e.g. "CTV-41940"' },
+            stepId: { type: 'string', description: 'Zephyr test step ID returned by query_zephyr_test_steps' },
+            step: { type: 'string', description: 'Updated action to perform' },
+            data: { type: 'string', description: 'Updated input data; use an empty string when there is no data' },
+            expectedResult: { type: 'string', description: 'Updated expected result' },
+          },
+          required: ['issueKey', 'stepId', 'step', 'data', 'expectedResult'],
+        },
+      },
+      {
+        name: 'delete_zephyr_test_step',
+        description: 'Delete an existing Zephyr Squad test step from a Jira Test issue.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            issueKey: { type: 'string', description: 'Jira Test issue key, e.g. "CTV-41940"' },
+            stepId: { type: 'string', description: 'Zephyr test step ID returned by query_zephyr_test_steps' },
+          },
+          required: ['issueKey', 'stepId'],
+        },
+      },
+      {
         name: 'create_zephyr_cycle_with_story_tests',
         description: 'Create a Zephyr Squad cycle in a version and add all Test cases linked to a Jira story as unexecuted executions.',
         inputSchema: {
@@ -946,6 +1062,24 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         args.description,
         args.testSteps
       );
+      return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
+    }
+    if (name === 'query_zephyr_test_steps') {
+      const data = await queryZephyrTestSteps(args.issueKey);
+      return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
+    }
+    if (name === 'update_zephyr_test_step') {
+      const data = await updateZephyrTestStep(
+        args.issueKey,
+        args.stepId,
+        args.step,
+        args.data,
+        args.expectedResult
+      );
+      return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
+    }
+    if (name === 'delete_zephyr_test_step') {
+      const data = await deleteZephyrTestStep(args.issueKey, args.stepId);
       return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
     }
     if (name === 'create_zephyr_cycle_with_story_tests') {
