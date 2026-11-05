@@ -1,0 +1,17 @@
+{
+  "name": "zephyr",
+  "version": "1.0.0",
+  "description": "",
+  "main": "zephyr-mcp-server.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "atlassian-jwt": "^2.0.3"
+  }
+}
