@@ -20,7 +20,17 @@ If multiple VS Code windows are open, a window that did not start the process wi
 
 ## Package and install
 
-Open this directory as an extension project and press F5 to test in an Extension Development Host. To install it into the local VS Code profile, package this directory as a VSIX with `@vscode/vsce`, then run **Extensions: Install from VSIX...** in the local VS Code window. Do not install it only on the SSH remote.
+Open this directory as an extension project and press F5 to test in an Extension Development Host.
+
+To build the VSIX from the repository root, run:
+
+```powershell
+Push-Location .\vscode-extension
+npx --yes @vscode/vsce package
+Pop-Location
+```
+
+The generated `.vsix` file is written to this directory and is ignored by Git. To install it into the local VS Code profile, run **Extensions: Install from VSIX...** in the local VS Code window and select the generated file. Do not install it only on the SSH remote.
 
 ## Remote-SSH MCP endpoint
 
