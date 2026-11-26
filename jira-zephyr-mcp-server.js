@@ -1,9 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
+const http = require('http');
+const crypto = require('crypto');
 const jwt = require('atlassian-jwt');
 const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
+const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -847,8 +850,9 @@ async function updateExecutions(projectKey, cycleName, issueKeys, statusLabel) {
 }
 
 // ── MCP Server 注册 ──────────────────────────────────────────────────────────
+function createMcpServer() {
 const server = new Server(
-  { name: 'zephyr-squad-mcp', version: '1.0.0' },
+  { name: 'jira-zephyr-mcp-server', version: '1.0.0' },
   { capabilities: { tools: {} } }
 );
 
@@ -902,22 +906,49 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: 'create_jira_zephyr_test_case',
-        description: 'Create a Jira Test issue for a Story, link it to the Story, and add Zephyr Squad test steps.',
+        description: 'Create a Jira Test for a Story, link it to the Story, and add ordered Zephyr Squad steps. Write all Jira content in English. Use summary "[<feature/area>] <behavior being verified>"; use relevant sections such as Objective, Preconditions, or Notes in the plain-text description as needed; make each step one action with input values in data and an observable expectedResult.',
         inputSchema: {
           type: 'object',
+          additionalProperties: false,
           properties: {
-            storyKey: { type: 'string', description: 'Jira Story key, e.g. "CTV-41940"' },
-            summary: { type: 'string', description: 'Test case summary' },
-            description: { type: 'string', description: 'Test case description' },
+            storyKey: {
+              type: 'string',
+              minLength: 1,
+              pattern: '^[A-Za-z][A-Za-z0-9_]*-\\d+$',
+              description: 'Existing Jira Story key, e.g. "CTV-41940"',
+            },
+            summary: {
+              type: 'string',
+              minLength: 1,
+              description: 'Use the format "[<feature/area>] <behavior being verified>", e.g. "[Search] Verify filtering by keyword"',
+            },
+            description: {
+              type: 'string',
+              minLength: 1,
+              description: 'Plain-text description; optionally use relevant labeled sections such as Objective, Preconditions, and Notes. Omit sections that do not apply. Separate lines become Jira paragraphs.',
+            },
             testSteps: {
               type: 'array',
               minItems: 1,
+              description: 'Zephyr Squad steps in execution order; provide at least one step.',
               items: {
                 type: 'object',
+                additionalProperties: false,
                 properties: {
-                  step: { type: 'string', description: 'Action to perform' },
-                  data: { type: 'string', description: 'Input data for the step' },
-                  expectedResult: { type: 'string', description: 'Expected result for the step' },
+                  step: {
+                    type: 'string',
+                    minLength: 1,
+                    description: 'One concrete action to perform at this point in the test',
+                  },
+                  data: {
+                    type: 'string',
+                    description: 'Input data for this action; omit or use an empty string when not needed',
+                  },
+                  expectedResult: {
+                    type: 'string',
+                    minLength: 1,
+                    description: 'Observable result expected after performing the action',
+                  },
                 },
                 required: ['step', 'expectedResult'],
               },
@@ -1117,7 +1148,101 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 });
 
+  return server;
+}
+
+function isValidBearerToken(header, expectedToken) {
+  const match = typeof header === 'string' ? header.match(/^Bearer\s+(.+)$/i) : null;
+  if (!match) return false;
+  const supplied = Buffer.from(match[1]);
+  const expected = Buffer.from(expectedToken);
+  return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
+}
+
+async function runHttpServer(env) {
+  const token = env.MCP_HTTP_TOKEN;
+  if (!token || Buffer.byteLength(token) < 32) {
+    throw new Error('MCP_HTTP_TOKEN must be configured with at least 32 bytes for HTTP mode');
+  }
+
+  const port = Number(env.MCP_HTTP_PORT || 3000);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid MCP_HTTP_PORT: ${env.MCP_HTTP_PORT}`);
+  }
+
+  const httpServer = http.createServer(async (req, res) => {
+    const requestUrl = new URL(req.url || '/', 'http://127.0.0.1');
+    if (requestUrl.pathname === '/health' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok' }));
+      return;
+    }
+
+    if (requestUrl.pathname !== '/mcp') {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.writeHead(405, { Allow: 'POST' });
+      res.end();
+      return;
+    }
+    if (!isValidBearerToken(req.headers.authorization, token)) {
+      res.writeHead(401, { 'WWW-Authenticate': 'Bearer' });
+      res.end();
+      return;
+    }
+
+    const server = createMcpServer();
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res);
+      res.once('close', () => {
+        transport.close().catch((error) => console.error('MCP transport close failed:', error));
+        server.close().catch((error) => console.error('MCP server close failed:', error));
+      });
+    } catch (error) {
+      console.error('HTTP MCP request failed:', error);
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Internal MCP server error' }));
+      }
+      transport.close().catch((closeError) => console.error('MCP transport close failed:', closeError));
+      server.close().catch((closeError) => console.error('MCP server close failed:', closeError));
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(port, '127.0.0.1', resolve);
+  });
+  console.error(`HTTP MCP server listening on http://127.0.0.1:${port}/mcp`);
+
+  const shutdown = () => {
+    httpServer.close((error) => {
+      if (error) {
+        console.error('HTTP MCP server shutdown failed:', error);
+        process.exitCode = 1;
+      }
+    });
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}
+
 async function run() {
+  const env = getEnv();
+  const mode = env.MCP_TRANSPORT || 'stdio';
+  if (mode === 'http') {
+    await runHttpServer(env);
+    return;
+  }
+  if (mode !== 'stdio') {
+    throw new Error(`Unsupported MCP_TRANSPORT: ${mode}`);
+  }
+  const server = createMcpServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

@@ -1,0 +1,64 @@
+{
+  "name": "jira-zephyr-mcp-local-host",
+  "displayName": "Jira Zephyr MCP Local Host",
+  "description": "Starts the Jira Zephyr MCP HTTP server on the local VS Code UI host.",
+  "version": "1.0.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "jiraZephyrMcpLocalHost.start",
+        "title": "Jira Zephyr MCP: Start Local HTTP Server"
+      },
+      {
+        "command": "jiraZephyrMcpLocalHost.stop",
+        "title": "Jira Zephyr MCP: Stop Local HTTP Server"
+      }
+    ],
+    "configuration": {
+      "title": "Jira Zephyr MCP Local Host",
+      "properties": {
+        "jiraZephyrMcpLocalHost.serverDirectory": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute Windows directory containing jira-zephyr-mcp-server.js and .env."
+        },
+        "jiraZephyrMcpLocalHost.nodePath": {
+          "type": "string",
+          "default": "node",
+          "scope": "machine",
+          "description": "Node.js executable path, or 'node' when available on PATH."
+        },
+        "jiraZephyrMcpLocalHost.port": {
+          "type": "integer",
+          "default": 3000,
+          "minimum": 1,
+          "maximum": 65535,
+          "scope": "machine",
+          "description": "Local HTTP MCP port to monitor and start."
+        },
+        "jiraZephyrMcpLocalHost.healthCheckIntervalMs": {
+          "type": "integer",
+          "default": 10000,
+          "minimum": 2000,
+          "scope": "machine",
+          "description": "Interval for checking whether the local MCP HTTP server is still running."
+        }
+      }
+    }
+  }
+}
